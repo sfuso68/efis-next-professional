@@ -497,6 +497,41 @@ verdi. La verifica con GCC `-Wall -Wextra -Wpedantic -Wconversion` sul
 Raspberry Pi 5 resta da fare: è più severa di MSVC e appartiene al ciclo di
 quel nodo.
 
+**La provenienza, controllata sul binario spedito.** Il metodo dichiarato al
+punto 2 — nessuna decompilazione, nessun travaso di parametri — è
+un'affermazione sul processo, e un revisore ha diritto di chiederne un riscontro
+sull'artefatto. Il 30 ottobre 2026 si è analizzato `efis-fdm.exe` (107 KB,
+compilato in `build/win-fdm`) con Ghidra 12.1.4: 8 segmenti, 396 procedure, 437
+stringhe definite, importazione effimera e byte originali mai riscritti. Due
+interrogazioni, in quest'ordine:
+
+```bash
+# Controllo positivo: l'inventario risponde?
+rea search build/win-fdm/efis-fdm.exe "BENCH TRUTH"
+
+# Tracce del simulatore nell'artefatto
+rea search build/win-fdm/efis-fdm.exe \
+  "SimConnect|fsVars|MSFS|Asobo|FLAPS_POS|REALISM_SYSTEMS|Flight Simulator" \
+  --mode regex
+```
+
+Il controllo positivo restituisce i diciassette canali di verità ai loro
+indirizzi, da `BENCH TRUTH AIRSPEED CALIBRATED` a `0x140016718` fino a
+`BENCH TRUTH STALL SPEED` a `0x140016900`: l'inventario è reale, e non una lista
+vuota che somiglia a una risposta. La seconda ricerca restituisce l'insieme
+vuoto, mentre `AIRSPEED INDICATED` compare una volta sola. È la distinzione che
+regge tutto il punto 4: la **nomenclatura** pubblica di FS la usiamo, ed è la
+ragione per cui un EFIS scritto per quel bus legge il nostro senza modifiche,
+ma del suo codice non è entrato nulla.
+
+Il limite del riscontro va dichiarato con la stessa chiarezza, perché lo
+dichiara lo strumento: si osservano soltanto le stringhe che Ghidra definisce
+come dati, e **una ricerca vuota non dimostra che quel testo sia assente
+dall'artefatto**. È quindi un riscontro, non una prova, e un parametro arrivato
+come numero anziché come nome non si vedrebbe comunque. Resta che il controllo
+che un revisore farebbe per primo è stato fatto, ed è ripetibile: lo snapshot
+dell'analisi sta in `build/win-fdm/fdm.snapshot`, escluso da `.gitignore`.
+
 ## 10. Che cosa questo motore non fa
 
 Dichiarato perché si sappia prima di incontrarlo, non dopo.
