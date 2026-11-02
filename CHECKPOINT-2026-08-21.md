@@ -13,9 +13,8 @@ Le sezioni da 1 a 7 registrano lo stato trovato all'inizio della giornata e le
 verifiche fatte su di esso, prima di scrivere codice. Le sezioni 8 e seguenti
 descrivono il lavoro costruito dopo, e vengono aggiornate man mano che avanza.
 
-**Ultimo aggiornamento: 24 ottobre 2026**, che copre lo stato fino all'ultimo
-commit del ramo attivo, datato 31 agosto 2026. Fra le due date non risultano
-commit: il documento non è in ritardo rispetto al codice, il codice è fermo lì.
+**Ultimo aggiornamento: 2 novembre 2026**, che copre lo stato fino all'ultimo
+commit del ramo attivo, datato 30 ottobre 2026.
 
 Nessun parametro del Pixhawk è stato letto o scritto in nessun momento.
 
@@ -45,9 +44,15 @@ Nel frattempo il progetto si è allargato oltre il backbone: strumenti analogici
 configurabili, simulatore di sistema, runtime motore con la sua persistenza, e
 una black box che firma e indicizza i propri archivi.
 
+Dal 26 ottobre c'è un **motore di volo**. Non è un simulatore in più: è il
+passaggio da un banco che *descrive* le grandezze a uno che *integra il moto*, e
+separa la verità dalla misura. Senza di esso il confronto incrociato introdotto
+da `ADR-004` era tarato su dati che potevano essere coerenti solo per caso, e la
+domanda «lo strumento ha sbagliato?» non era nemmeno formulabile.
+
 Stato complessivo: **il banco di sviluppo è coerente e riproducibile**, il
-backbone dati è completo e ora multisorgente, e il progetto ha un repository
-proprio.
+backbone dati è completo e multisorgente, il progetto ha un repository proprio, e
+ora possiede un riferimento fisico contro cui giudicare ciò che mostra.
 
 ---
 
@@ -197,7 +202,7 @@ servito da `efis-pfd.service`, lasciato attivo per tutta la durata.
 | Configurazione | riuscita, con `-DEFIS_REQUIRE_QT_RENDERER=ON` |
 | Target compilati | tutti, `efis-pfd-qt` compreso |
 | Diagnostica GCC | **zero** fra warning ed errori, con `-Wall -Wextra -Wpedantic -Wconversion` |
-| Test | `ctest` 13 / 13 superati |
+| Test | `ctest` 14 / 14 superati |
 | Temperatura finale | 60.4 °C, nessun throttling |
 
 Il backup `CMakeLists.txt.pre-claude-20260821` è stato creato prima della copia
@@ -205,7 +210,7 @@ del file modificato.
 
 ### 5.2 Windows — ambiente secondario
 
-MSVC 19.51.36256.0 con Ninja: **13 / 13 test superati**, nessun warning di
+MSVC 19.51.36256.0 con Ninja: **14 / 14 test superati**, nessun warning di
 compilazione. Dal pomeriggio del 21
 agosto il target Qt è costruibile anche qui, perché Qt Quick 3D è stato
 installato: vedi sezione 6.2.
@@ -539,14 +544,15 @@ box che evolve in EFIS Data Hub.
 
 ### Copertura di test
 
-Da 1 asserzione a **913**, su tredici eseguibili registrati in `ctest`, tutti
-superati.
+Da 1 asserzione a **1005**, su quattordici eseguibili registrati in `ctest`,
+tutti superati.
 
 | Eseguibile | Asserzioni |
 |---|---:|
 | `efis_core_tests` | 265 |
 | `efis_instrument_tests` | 238 |
 | `efis_safety_tests` | 97 |
+| `efis_fdm_tests` | 92 |
 | `efis_arbitration_tests` | 74 |
 | `efis_ingest_tests` | 42 |
 | `efis_esp32_tests` | 38 |
@@ -557,6 +563,85 @@ superati.
 | `efis_system_simulator_tests` | 20 |
 | `efis_engine_runtime_tests` | 8 |
 | `efis_engine_runtime_store_tests` | 2 |
+
+---
+
+## 8quater. Il motore di volo
+
+`ADR-008`, accettata il 26 ottobre 2026, introduce `efis_fdm`: sei gradi di
+libertà, forze e momenti da coefficienti adimensionali, propulsione da relazioni
+canoniche, contatto al suolo a tre punti. In C++20, senza dipendenze oltre la
+libreria standard e il nucleo.
+
+### 8quater.1 Perché un copione non bastava
+
+Il banco aveva già un simulatore a scenari: dieci minuti di copione dall'accensione
+allo spegnimento, con quattro varianti di guasto. Resta, perché una regressione
+deve essere ripetibile al campione e un copione lo è per costruzione. Ma un
+copione non lega le grandezze fra loro, e da questo discendevano tre impossibilità.
+
+**Le grandezze confrontabili non erano confrontabili.** Velocità indicata e
+velocità al suolo, rateo di salita barometrico e satellitare, rateo di virata e
+inclinazione sono tutte conseguenze dello stesso moto. Scritte a mano una per una
+possono essere coerenti solo per caso, e tarare su di esse il confronto
+incrociato di `ADR-004` non significava nulla.
+
+**Non esisteva una verità contro cui giudicare.** Il copione produceva un solo
+numero per grandezza, che era insieme la verità e la misura.
+
+**I guasti erano valori, non condizioni.** Il pitot ostruito vero non sostituisce
+un numero: intrappola la pressione totale, e in salita la velocità indicata
+**cresce** mentre quella vera cala, con il sensore che continua a dichiararsi
+sano. È il caso principale di `ADR-004`, e il banco non sapeva produrlo.
+
+### 8quater.2 Le due scelte che contano
+
+**Si integra il moto invece di descriverlo.** Il costo è che il modello va tarato
+e può sbagliare; il guadagno è che non può essere incoerente con sé stesso. La
+verifica scelta è la più severa possibile: il rateo di virata prodotto
+dall'integrazione concorda entro mezzo grado al secondo con quello che
+`coordinated_turn_rate_deg_s` calcola da inclinazione e velocità, **per una via
+che non contiene quella formula**.
+
+Il modello è a coefficienti e non a elementi di superficie, perché si tara con i
+numeri che un costruttore LSA possiede davvero — superficie alare, apertura,
+pesi, velocità di stallo misurate — e perché si legge riga per riga.
+
+**La verità e la misura sono due cose, e il confine è un modulo.**
+`VehicleState` è cosa fa l'aeroplano; `IndicatedState` è ciò che l'EFIS riceve,
+cioè la verità più errore di posizione, ritardo pneumatico e rumore.
+
+### 8quater.3 Come si innesta, e dove non è ancora
+
+`FlightBench` espone il motore attraverso le interfacce che il display già
+consuma, `FlightSource` ed `EngineSource`. È la forma giusta: `ADR-003` vuole che
+il display non conosca la provenienza dei dati, e un motore di volo che si
+presentasse come caso speciale violerebbe quella regola proprio nel punto in cui
+conta, cioè quando va confrontato con un sensore vero collegato nello stesso
+istante.
+
+Ogni campione prodotto porta `Validity::simulated` e `origin.simulated`, e il
+motore rende quel marcatore **più** importante di prima, non meno: i suoi numeri
+sono plausibili in un modo che un copione non riesce a essere.
+
+Allo stato attuale il motore ha un'applicazione propria e **nessun punto di
+composizione lo seleziona**: zero riferimenti in `src/ingest/`, `src/bench/` e nel
+renderer. A differenza del decodificatore DroneCAN non richiede però lavoro di
+innesto, perché parla già le interfacce esistenti: richiede che qualcuno lo
+scelga.
+
+### 8quater.4 Flight Simulator, e il limite che ci siamo dati
+
+`sim_vars` nasce dall'analisi di Flight Simulator 2024, installato su questa
+macchina con il proprio SDK. Di quell'analisi è stata presa **l'interfaccia, non
+il contenuto**: il simulatore non espone un modello dati ma un dizionario, in cui
+una variabile si chiede per nome e unità.
+
+Il limite è deciso e scritto: i binari del simulatore non vengono decompilati.
+Lo farebbe decadere il clean-room dichiarato in `ADR-008`, violerebbe la licenza,
+e restituirebbe struttura invece dei coefficienti che servono davvero. La via
+concordata per ottenere numeri veri è l'identificazione a scatola chiusa
+attraverso SimConnect, con prove a gradino e stima dei coefficienti.
 
 ---
 
@@ -589,6 +674,19 @@ l'innesto del secondo bus, e si ferma davanti a tre cose.
 
 Resta poi P2, la chiusura del PFD, che a differenza di P4 richiede una cattura
 dal display a ogni passo.
+
+### Il motore di volo, e cosa ci si può fare adesso
+
+Il motore esiste e parla le interfacce giuste. Le due cose che sbloccherebbe,
+nessuna delle quali richiede hardware:
+
+- **tarare il confronto incrociato su dati coerenti per costruzione.** Finora le
+  soglie di `CrossCheck` sono state scelte con criterio fisico su un copione che
+  non garantiva coerenza fra le grandezze. Ora c'è contro cosa giudicarle;
+- **provare il pitot ostruito come condizione**, non come valore sostituito: in
+  salita la velocità indicata che cresce mentre quella vera cala, con il sensore
+  che si dichiara sano. È il caso per cui `StasisMonitor` e `CrossCheck` sono
+  stati scritti, e fino a ora il banco non sapeva produrlo.
 
 ### Aperto e non bloccante
 
