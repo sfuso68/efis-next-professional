@@ -553,14 +553,15 @@ Dichiarato perché si sappia prima di incontrarlo, non dopo.
 
 ## 11. Seguito possibile
 
-1. **Ponte SimConnect.** Un piccolo client Windows che sottoscrive le stesse
-   variabili e le trasmette su UDP al banco Linux, che le pubblica sul proprio
-   bus. Il lavoro è di trasporto, non di semantica, perché i nomi sono già gli
-   stessi: è la ragione per cui il bus è stato costruito così. Da quel momento
-   FS 2024 e questo motore diventano due sorgenti della stessa interfaccia, e la
-   scelta fra i due è una questione di quale macchina si ha sotto mano — con
-   l'avvertenza che FS porta la verità e non la misura, quindi i guasti dei
-   sensori restano del banco.
+1. ~~**Ponte SimConnect.**~~ **Fatto il 16 novembre 2026**, in
+   [SIMCONNECT_BRIDGE_V1](SIMCONNECT_BRIDGE_V1.md). È andata come previsto qui:
+   il lavoro è risultato di trasporto e non di semantica, perché i nomi erano
+   già gli stessi — è la ragione per cui il bus era stato costruito così. FS
+   2024 e questo motore sono ora due sorgenti della stessa interfaccia, e la
+   scelta fra i due è una questione di quale macchina si ha sotto mano. Resta
+   vera, e scritta anche là, l'avvertenza che conta: FS porta la verità e non la
+   misura, quindi i guasti dei sensori restano del banco, e un EFIS provato
+   contro il ponte non è stato provato su ciò che ADR-004 chiede.
 2. **Taratura sulle cellule vere.** I coefficienti sono scalati su macchine di
    classe nota, non misurati. Una registrazione di volo con dati aria e inerziale
    permetterebbe di tarare pendenza di portanza, resistenza parassita e incidenza

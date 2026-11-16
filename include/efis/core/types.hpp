@@ -21,7 +21,16 @@ enum class SourceId : std::uint16_t {
     // misura e non ha qualita' del segnale, ma puo' essere sbagliato: la
     // regolazione barometrica errata e' una causa classica di quota errata.
     // Aggiunta in coda: gli identificativi gia' registrati non si spostano.
-    pilot_setting
+    pilot_setting,
+
+    // Flight Simulator attraverso il ponte SimConnect. Distinto da
+    // `simulation`, che e' il banco di questo progetto, perche' i due possono
+    // essere collegati insieme e l'arbitrato deve poterli nominare: sapere che
+    // una grandezza e' passata dal banco al simulatore commerciale e' il tipo
+    // di evento che si legge dopo, in una registrazione, e che senza un
+    // identificativo proprio non si distinguerebbe da un cambio di nulla.
+    // Simulato lo sono entrambi, e in entrambi i casi il campione lo dichiara.
+    flight_simulator
 };
 
 enum class Quality : std::uint8_t { unknown, poor, nominal, high };

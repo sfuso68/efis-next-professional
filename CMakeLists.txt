@@ -98,6 +98,84 @@ endif()
 add_executable(efis-fdm src/apps/efis_fdm_main.cpp)
 target_link_libraries(efis-fdm PRIVATE efis_fdm)
 
+# --- Ponte SimConnect -------------------------------------------------------
+# Il collegamento con Flight Simulator, diviso in due pezzi che non si somigliano.
+#
+# Questa libreria e' il pezzo portabile: schema, formato del filo, socket e
+# sorgenti. Non include nulla di Flight Simulator e si costruisce su Linux
+# esattamente come su Windows, perche' e' il lato che gira sul banco. Dipende
+# dal nucleo e non dal motore di volo: il ricevitore produce gli stessi
+# snapshot, e passare dal modello per arrivarci sarebbe una dipendenza pagata
+# per niente.
+add_library(efis_simconnect
+    src/simconnect/variables.cpp
+    src/simconnect/wire.cpp
+    src/simconnect/udp.cpp
+    src/simconnect/receiver.cpp
+)
+target_include_directories(efis_simconnect PUBLIC include)
+target_compile_features(efis_simconnect PUBLIC cxx_std_20)
+target_link_libraries(efis_simconnect PUBLIC efis_core)
+if(WIN32)
+    target_link_libraries(efis_simconnect PUBLIC ws2_32)
+endif()
+
+if(MSVC)
+    target_compile_options(efis_simconnect PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(efis_simconnect PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+endif()
+
+# L'ascoltatore diagnostico: stesso codice del ricevitore dell'EFIS, in forma
+# visibile. Portabile, perche' serve soprattutto sul nodo che non ha il
+# simulatore.
+add_executable(efis-simconnect-listen src/apps/efis_simconnect_listen_main.cpp)
+target_link_libraries(efis-simconnect-listen PRIVATE efis_simconnect)
+
+# Il trasmettitore, invece, esiste solo dove esiste Flight Simulator. Si
+# costruisce soltanto su Windows e soltanto se l'SDK e' installato: e' una
+# dipendenza da un prodotto commerciale, e il resto del progetto non deve
+# diventare incostruibile per la sua assenza.
+set(EFIS_SIMCONNECT_SDK_DIR "" CACHE PATH
+    "Cartella dell'SDK di SimConnect, quella che contiene include/SimConnect.h")
+
+if(WIN32)
+    find_path(EFIS_SIMCONNECT_INCLUDE_DIR
+        NAMES SimConnect.h
+        HINTS "${EFIS_SIMCONNECT_SDK_DIR}/include"
+              "$ENV{MSFS_SDK}/SimConnect SDK/include"
+              "$ENV{MSFS2024_SDK}/SimConnect SDK/include"
+              "C:/MSFS SDK/SimConnect SDK/include"
+              "C:/MSFS 2024 SDK/SimConnect SDK/include"
+              "D:/MSFS SDK/SimConnect SDK/include"
+              "D:/MSFS 2024 SDK/SimConnect SDK/include"
+    )
+    find_library(EFIS_SIMCONNECT_LIBRARY
+        NAMES SimConnect
+        HINTS "${EFIS_SIMCONNECT_SDK_DIR}/lib"
+              "$ENV{MSFS_SDK}/SimConnect SDK/lib"
+              "$ENV{MSFS2024_SDK}/SimConnect SDK/lib"
+              "C:/MSFS SDK/SimConnect SDK/lib"
+              "C:/MSFS 2024 SDK/SimConnect SDK/lib"
+              "D:/MSFS SDK/SimConnect SDK/lib"
+              "D:/MSFS 2024 SDK/SimConnect SDK/lib"
+    )
+endif()
+
+if(WIN32 AND EFIS_SIMCONNECT_INCLUDE_DIR AND EFIS_SIMCONNECT_LIBRARY)
+    add_executable(efis-simconnect-bridge src/apps/efis_simconnect_bridge_main.cpp)
+    target_include_directories(efis-simconnect-bridge PRIVATE
+        "${EFIS_SIMCONNECT_INCLUDE_DIR}")
+    target_link_libraries(efis-simconnect-bridge PRIVATE
+        efis_simconnect "${EFIS_SIMCONNECT_LIBRARY}")
+    message(STATUS "Ponte SimConnect: SDK trovato in ${EFIS_SIMCONNECT_INCLUDE_DIR}")
+else()
+    message(STATUS
+        "Ponte SimConnect: trasmettitore non costruito (serve Windows e l'SDK di "
+        "SimConnect; indicarlo con -DEFIS_SIMCONNECT_SDK_DIR=...). Il ricevitore e "
+        "le sue prove si costruiscono comunque.")
+endif()
+
 add_library(efis_reference_renderer src/display/svg_pfd_renderer.cpp)
 target_include_directories(efis_reference_renderer PUBLIC include)
 target_link_libraries(efis_reference_renderer PUBLIC efis_core)
@@ -176,7 +254,7 @@ if(EFIS_BUILD_QT_RENDERER)
                 qml/shaders/terrain_taws.frag
         )
         target_link_libraries(efis-pfd-qt PRIVATE
-            efis_core Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Quick3D Qt6::QuickControls2 Qt6::Concurrent Qt6::Network)
+            efis_core efis_fdm Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Quick3D Qt6::QuickControls2 Qt6::Concurrent Qt6::Network)
 
         # Pagina analogica come applicazione a se'. Gli strumenti entreranno nel
         # selettore con la fase 3, quando esistera' la configurazione che li
@@ -313,6 +391,14 @@ if(EFIS_BUILD_TESTS)
     add_executable(efis_fdm_tests tests/fdm_tests.cpp)
     target_link_libraries(efis_fdm_tests PRIVATE efis_fdm)
     add_test(NAME efis_fdm_tests COMMAND efis_fdm_tests)
+
+    # Prove del ponte. Non aprono nessun socket: il collegamento si alimenta
+    # dalla stessa porta da cui entrano i datagrammi veri, senza la rete in
+    # mezzo. Una prova che pretendesse due macchine e un simulatore acceso non
+    # verrebbe eseguita, e una prova che non si esegue non dice niente.
+    add_executable(efis_simconnect_tests tests/simconnect_tests.cpp)
+    target_link_libraries(efis_simconnect_tests PRIVATE efis_simconnect)
+    add_test(NAME efis_simconnect_tests COMMAND efis_simconnect_tests)
 endif()
 
 # --- Nodo EMS ---------------------------------------------------------------

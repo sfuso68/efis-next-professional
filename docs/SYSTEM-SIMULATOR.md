@@ -49,21 +49,29 @@ source router.
 - Simulation data remains visibly and structurally distinguishable from live data.
 - Intended for software tests and display demonstrations only.
 
-## Two simulators, two questions
+## Three simulators, three questions
 
 Since 26 October 2026 the project also contains a six-degree-of-freedom flight
 model with a sensor layer, `efis-fdm` (see `docs/design/FLIGHT_MODEL_ENGINE_V1.md`
-and ADR-008). It does not replace this scenario simulator; the two answer
-different questions.
+and ADR-008), and since 16 November 2026 a bridge that carries Flight Simulator
+2024 onto the same interfaces (`docs/design/SIMCONNECT_BRIDGE_V1.md`). Neither
+replaces this scenario simulator; the three answer different questions.
 
-| | `efis-simulator` (this document) | `efis-fdm` |
-|---|---|---|
-| Produces | A scripted ten-minute timeline | An integrated trajectory |
-| Repeatable | Sample by sample | Run by run, not sample by sample across code changes |
-| Truth vs indication | One value per quantity | Truth and sensor indication, side by side |
-| Faults | Replace or remove a value | Act on the physical condition |
-| Answers | Does the data path behave as last time? | Does the instrument tell the truth in this condition? |
+| | `efis-simulator` (this document) | `efis-fdm` | SimConnect bridge |
+|---|---|---|---|
+| Produces | A scripted ten-minute timeline | An integrated trajectory | Whatever the pilot flies in FS 2024 |
+| Repeatable | Sample by sample | Run by run, not sample by sample across code changes | Not at all |
+| Truth vs indication | One value per quantity | Truth and sensor indication, side by side | Truth only: FS has no sensor layer |
+| Faults | Replace or remove a value | Act on the physical condition | None available |
+| Scenery and weather | None | Uniform wind, flat ground | Terrain, weather, airports, traffic |
+| Answers | Does the data path behave as last time? | Does the instrument tell the truth in this condition? | Does the display hold up in a flight I did not write? |
 
 Use this one for transport regressions, the flight model for tuning a threshold
-or exercising the ADR-004 surveillances. Both mark every sample simulated, and
-neither may be used for calibration, engine-hour accounting or flight decisions.
+or exercising the ADR-004 surveillances, and the bridge when the scenario itself
+is what you need. The surveillances cannot be exercised through the bridge: its
+values are the simulator's own truth, so there is nothing for a cross-check to
+disagree with. All three mark every sample simulated, the bridge under its own
+`SourceId::flight_simulator`, and none may be used for calibration, engine-hour
+accounting or flight decisions. The bridge is one-way by construction: it
+receives from FS and sends nothing back, which is the same boundary this
+document draws against MAVLink transmission.
