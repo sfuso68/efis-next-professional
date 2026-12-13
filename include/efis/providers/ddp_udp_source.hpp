@@ -5,6 +5,7 @@
 #include "efis/protocol/ddp_session.hpp"
 
 #include <array>
+#include <string>
 
 namespace efis {
 
@@ -13,6 +14,11 @@ struct DdpUdpSourceConfig final {
     protocol::ddp::ConsumerPolicy consumer{};
     std::size_t max_datagrams_per_poll{64};
     std::size_t receive_buffer_bytes{4U * 1024U * 1024U};
+    // Se non vuoto, accetta soltanto datagrammi il cui indirizzo IP mittente
+    // coincide (es. l'indirizzo della Blackbox sulla rete FLIGHT-DATA). Non e'
+    // un'autenticazione, ma impedisce a un host qualsiasi della LAN o del Wi-Fi
+    // di raggiungere il decoder e il gate di sequenza.
+    std::string expected_source_address;
 };
 
 // Adapter display read-only. Riceve esclusivamente snapshot DDP gia'
@@ -35,6 +41,7 @@ public:
         return consumer_.metrics();
     }
     [[nodiscard]] std::uint64_t socket_errors() const noexcept { return socket_errors_; }
+    [[nodiscard]] std::uint64_t source_rejected() const noexcept { return source_rejected_; }
     [[nodiscard]] std::uint64_t truncated_datagrams() const noexcept {
         return truncated_datagrams_;
     }
@@ -54,6 +61,7 @@ private:
     std::array<std::uint8_t, io::max_udp_payload> buffer_{};
     std::uint64_t socket_errors_{};
     std::uint64_t truncated_datagrams_{};
+    std::uint64_t source_rejected_{};
 };
 
 }  // namespace efis

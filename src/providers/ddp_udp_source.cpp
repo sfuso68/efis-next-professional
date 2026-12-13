@@ -35,6 +35,11 @@ FlightSnapshot DdpUdpFlightSource::poll(MonoTime now,
             ++socket_errors_;
             break;
         }
+        if (!config_.expected_source_address.empty() &&
+            result.source.address != config_.expected_source_address) {
+            ++source_rejected_;
+            continue;
+        }
         (void)consumer_.consume(
             std::span<const std::uint8_t>{buffer_.data(), result.size}, now);
     }

@@ -83,6 +83,10 @@ PfdController::PfdController(QObject* parent) : QObject(parent) {
             config.local.port = static_cast<std::uint16_t>(ddpPort);
             config.consumer.expected_source_node =
                 static_cast<std::uint32_t>(expectedNode);
+            // Facoltativo: IP della Blackbox. Vuoto mantiene il comportamento
+            // precedente (qualsiasi mittente), per compatibilita' con il banco.
+            config.expected_source_address =
+                qEnvironmentVariable("EFIS_DDP_SOURCE_ADDRESS").trimmed().toStdString();
             try {
                 ddp_source_ = std::make_shared<efis::DdpUdpFlightSource>(config);
                 router_.add_source(ddp_source_);
@@ -92,7 +96,12 @@ PfdController::PfdController(QObject* parent) : QObject(parent) {
                                   << "source_node="
                                   << config.consumer.expected_source_node
                                   << "receive_buffer_bytes="
-                                  << ddp_source_->receive_buffer_bytes();
+                                  << ddp_source_->receive_buffer_bytes()
+                                  << "source_address="
+                                  << (config.expected_source_address.empty()
+                                          ? QStringLiteral("ANY")
+                                          : QString::fromStdString(
+                                                config.expected_source_address));
             } catch (const std::exception& error) {
                 qCritical().noquote()
                     << "event=ddp_receiver_failed reason=" << error.what();

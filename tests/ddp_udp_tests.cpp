@@ -317,6 +317,42 @@ int main() {
         std::filesystem::remove_all(broken_directory);
     }
 
+    {
+        // Con un indirizzo mittente atteso, datagrammi da altri host non devono
+        // raggiungere decoder e gate di sequenza.
+        efis::DdpUdpSourceConfig pinned_config{};
+        pinned_config.local = {"127.0.0.1", 0};
+        pinned_config.consumer = {50ms, 150ms, 47};
+        pinned_config.expected_source_address = "192.0.2.47";
+        efis::DdpUdpFlightSource pinned{pinned_config};
+        efis::DdpUdpPublisher loopback{{
+            {"127.0.0.1", pinned.local_endpoint().port},
+            {efis::protocol::ddp::Profile::professional, 47, 0xC0DEU, 1}}};
+        loopback.publish(sent, now + 500ms);
+        for (int attempt = 0; attempt < 100 && pinned.source_rejected() == 0; ++attempt) {
+            (void)pinned.poll(now + 500ms, 10s);
+            std::this_thread::sleep_for(1ms);
+        }
+        require(pinned.source_rejected() == 1,
+                "a datagram from an unexpected sender address must be dropped");
+        require(!pinned.poll(now + 500ms, 10s).attitude.roll_deg.usable(),
+                "a dropped sender must not produce flight data");
+
+        pinned_config.expected_source_address = "127.0.0.1";
+        efis::DdpUdpFlightSource accepted{pinned_config};
+        efis::DdpUdpPublisher trusted{{
+            {"127.0.0.1", accepted.local_endpoint().port},
+            {efis::protocol::ddp::Profile::professional, 47, 0xC0DFU, 1}}};
+        trusted.publish(sent, now + 500ms);
+        bool delivered = false;
+        for (int attempt = 0; attempt < 100 && !delivered; ++attempt) {
+            delivered = accepted.poll(now + 500ms, 10s).attitude.roll_deg.usable();
+            std::this_thread::sleep_for(1ms);
+        }
+        require(delivered && accepted.source_rejected() == 0,
+                "the expected sender must still be accepted");
+    }
+
     std::cout << "DDP V2 UDP loopback tests passed\n";
     return EXIT_SUCCESS;
 }
