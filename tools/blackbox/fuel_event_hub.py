@@ -101,7 +101,9 @@ def handler(hub):
         def do_POST(self):
             if self.path not in ("/v1/events","/v1/maintenance"): return self.reply(404,{"error":"not_found"})
             try:
-                data=json.loads(self.rfile.read(min(int(self.headers.get("Content-Length","0")),65536)))
+                length=int(self.headers.get("Content-Length","0"))
+                if length<1 or length>65536: raise ValueError("invalid_content_length")
+                data=json.loads(self.rfile.read(length))
                 source=str(data["source"]); token=self.headers.get("Authorization","").removeprefix("Bearer ")
                 if not hub.authorized(source,token): return self.reply(401,{"error":"unauthorized"})
                 if self.path=="/v1/maintenance": return self.reply(200,hub.run_maintenance(source,str(data["action"]),str(data.get("request_id",""))))

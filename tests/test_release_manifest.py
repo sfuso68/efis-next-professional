@@ -72,6 +72,35 @@ class ReleaseManifestTests(unittest.TestCase):
         with self.assertRaises(ManifestError):
             validate(self.manifest, self.root, "EMS", "RPI5_AARCH64")
 
+    def test_every_expected_role_must_be_present(self):
+        self.manifest["roles"] = ["RECORDER"]
+        self.manifest["platform"] = "RPI5_AARCH64"
+        with self.assertRaises(ManifestError):
+            validate(self.manifest, self.root, ["PFD", "RECORDER"], "RPI5_AARCH64")
+        self.manifest["roles"] = ["PFD", "RECORDER"]
+        validate(self.manifest, self.root, ["PFD", "RECORDER"], "RPI5_AARCH64")
+
+    def test_cli_keeps_every_repeated_expected_role(self):
+        import contextlib
+        import io
+        import sys
+        from tools.deployment import validate_release_manifest as module
+        self.manifest["roles"] = ["RECORDER"]
+        self.manifest["platform"] = "RPI5_AARCH64"
+        manifest_path = self.root / "manifest.json"
+        manifest_path.write_text(json.dumps(self.manifest), encoding="utf-8")
+        argv = ["validate", "--manifest", str(manifest_path),
+                "--expected-role", "PFD", "--expected-role", "RECORDER"]
+        output = io.StringIO()
+        old_argv = sys.argv
+        try:
+            sys.argv = argv
+            with contextlib.redirect_stdout(output):
+                status = module.main()
+        finally:
+            sys.argv = old_argv
+        self.assertEqual(status, 1, "a package without the PFD role must fail the PFD gate")
+
     def test_rejects_flight_approval(self):
         self.manifest["flight_approval"] = True
         with self.assertRaises(ManifestError):

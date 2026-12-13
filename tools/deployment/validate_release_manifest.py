@@ -71,7 +71,7 @@ def _digest(path: pathlib.Path) -> str:
 def validate(
     manifest: dict[str, Any],
     root: pathlib.Path,
-    expected_role: str | None = None,
+    expected_role: str | list[str] | tuple[str, ...] | None = None,
     expected_platform: str | None = None,
     check_files: bool = False,
 ) -> dict[str, Any]:
@@ -94,7 +94,11 @@ def validate(
     _require(manifest["flight_approval"] is False, "flight_approval must remain false")
     _require(type(manifest["simulation_mode"]) is bool, "simulation_mode must be boolean")
     if expected_role is not None:
-        _require(expected_role in roles, "role does not match node policy")
+        # Un nodo puo' richiedere piu' ruoli (es. PFD e RECORDER): devono esserci tutti.
+        expected_roles = [expected_role] if isinstance(expected_role, str) else list(expected_role)
+        _require(expected_roles, "expected roles must not be empty")
+        for role in expected_roles:
+            _require(role in roles, f"role {role} does not match node policy")
     if expected_platform is not None:
         _require(manifest["platform"] == expected_platform, "platform does not match node policy")
 
@@ -134,7 +138,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--manifest", required=True, type=pathlib.Path)
     parser.add_argument("--release-root", type=pathlib.Path)
-    parser.add_argument("--expected-role", choices=sorted(ROLES))
+    parser.add_argument("--expected-role", choices=sorted(ROLES), action="append")
     parser.add_argument("--expected-platform", choices=sorted(PLATFORMS))
     parser.add_argument("--check-files", action="store_true")
     args = parser.parse_args()
