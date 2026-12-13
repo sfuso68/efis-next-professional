@@ -103,12 +103,20 @@ PfdController::PfdController(QObject* parent) : QObject(parent) {
     // Il ruolo iniziale e' configurabile dall'ambiente, cosi' il banco puo'
     // partire senza dato simulato e vedere cosa il quadro dichiara quando non
     // ha sorgenti: e' la prova che le celle di stato sono calcolate e non
-    // scritte a mano. Il valore predefinito resta il ripiego.
-    const QString role = qEnvironmentVariable("EFIS_SIMULATION_ROLE").toUpper();
-    const auto chosen =
-        role == QStringLiteral("DISABLED") ? efis::SimulationRole::disabled
-        : role == QStringLiteral("PRIMARY") ? efis::SimulationRole::primary
-                                            : efis::SimulationRole::fallback;
+    // scritte a mano. Il valore predefinito resta il ripiego (ADR-003), ma solo
+    // se la variabile manca: un valore non riconosciuto (refuso, "DISABLE") non
+    // deve mai attivare in silenzio la simulazione, quindi la disabilita.
+    const QString role = qEnvironmentVariable("EFIS_SIMULATION_ROLE").trimmed().toUpper();
+    auto chosen = efis::SimulationRole::fallback;
+    if (role == QStringLiteral("DISABLED")) {
+        chosen = efis::SimulationRole::disabled;
+    } else if (role == QStringLiteral("PRIMARY")) {
+        chosen = efis::SimulationRole::primary;
+    } else if (!role.isEmpty() && role != QStringLiteral("FALLBACK")) {
+        chosen = efis::SimulationRole::disabled;
+        qCritical().noquote() << "event=simulation_role_invalid value=" << role
+                              << " applied=DISABLED";
+    }
     applySimulationRole(chosen);
     loadAircraftProfile();
     loadMaintenance();
