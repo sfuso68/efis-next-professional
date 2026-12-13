@@ -37,6 +37,10 @@ struct Options final {
     std::string can_interface;
     std::vector<std::string> displays;
     std::filesystem::path records;
+    // Ritenzione attiva per default: senza limiti il disco si riempie e il
+    // registratore smette di scrivere durante il volo.
+    std::uintmax_t records_min_free_bytes{512ULL * 1024ULL * 1024ULL};
+    std::uintmax_t records_max_bytes{};
     std::uint16_t display_port{49'002};
     std::string engine_display;
     std::uint16_t engine_port{49'003};
@@ -90,6 +94,17 @@ Options parse(int argc, char** argv) {
             options.engine_simulation = true;
         }
         else if (argument == "--records") options.records = value("--records");
+        else if (argument == "--records-min-free-mb") {
+            options.records_min_free_bytes =
+                std::uintmax_t{unsigned_value<std::uint32_t>(
+                    value("--records-min-free-mb"), "records min free MiB", 1'048'576)} *
+                1024ULL * 1024ULL;
+        } else if (argument == "--records-max-mb") {
+            options.records_max_bytes =
+                std::uintmax_t{unsigned_value<std::uint32_t>(
+                    value("--records-max-mb"), "records max MiB", 16'777'216)} *
+                1024ULL * 1024ULL;
+        }
         else if (argument == "--display-port") {
             options.display_port = unsigned_value<std::uint16_t>(
                 value("--display-port"), "display port", 65'535);
@@ -171,7 +186,22 @@ int main(int argc, char** argv) {
         }
 
         const auto instance = publisher_instance();
-        efis::recording::SegmentedRecorder recorder{options.records};
+        // Un registratore che non si apre (directory assente, disco pieno o in
+        // sola lettura) non deve impedire ai display di ricevere i dati di volo:
+        // il broker continua senza registrazione e lo dichiara nella telemetria.
+        std::unique_ptr<efis::recording::SegmentedRecorder> recorder;
+        std::string recorder_open_error;
+        try {
+            efis::recording::RecorderSettings recorder_settings;
+            recorder_settings.min_free_bytes = options.records_min_free_bytes;
+            recorder_settings.max_completed_bytes = options.records_max_bytes;
+            recorder = std::make_unique<efis::recording::SegmentedRecorder>(
+                options.records, recorder_settings);
+        } catch (const std::exception& error) {
+            recorder_open_error = error.what();
+            std::cerr << "event=blackbox_recorder_unavailable reason=\""
+                      << recorder_open_error << "\"\n";
+        }
         std::vector<efis::DdpUdpPublisherConfig> publishers;
         publishers.reserve(options.displays.size());
         for (const auto& display : options.displays) {
@@ -181,7 +211,7 @@ int main(int argc, char** argv) {
                  options.source_node, instance, 1}});
         }
         efis::ingest::BlackboxPublisherSession session{
-            std::move(publishers), {}, &recorder};
+            std::move(publishers), {}, recorder.get()};
         std::unique_ptr<efis::EdpUdpPublisher> engine_publisher;
         std::unique_ptr<efis::EngineSimulationProvider> engine_simulator;
         if (!options.engine_display.empty()) {
@@ -197,6 +227,8 @@ int main(int argc, char** argv) {
         std::uint64_t mavlink_socket_errors{};
         std::uint64_t mavlink_truncated{};
         std::uint64_t mavlink_source_rejected{};
+        std::uint64_t edp_publish_failures{};
+        std::string edp_last_error;
 
         const auto started = efis::MonoClock::now();
         auto next = started;
@@ -254,8 +286,14 @@ int main(int argc, char** argv) {
 
             session.publish(now);
             if (engine_publisher && engine_simulator) {
-                engine_publisher->publish(
-                    engine_simulator->sample(now, std::chrono::duration_cast<std::chrono::milliseconds>(now - started)), now);
+                try {
+                    engine_publisher->publish(
+                        engine_simulator->sample(now, std::chrono::duration_cast<std::chrono::milliseconds>(now - started)), now);
+                    edp_last_error.clear();
+                } catch (const std::exception& error) {
+                    ++edp_publish_failures;
+                    edp_last_error = error.what();
+                }
             }
             if (now >= next_report) {
                 next_report = now + 1s;
@@ -271,8 +309,14 @@ int main(int argc, char** argv) {
                           << " source_events=" << stats.source_events_observed
                           << " recorded=" << stats.snapshots_recorded
                           << " recorder_state="
-                          << (recorder.healthy() ? "RECORDING" : "ERROR")
-                          << " recorder_records=" << recorder.records_written()
+                          << (!recorder ? "UNAVAILABLE"
+                                        : (recorder->healthy() &&
+                                           session.last_recording_error().empty())
+                                              ? "RECORDING"
+                                              : "ERROR")
+                          << " recorder_records="
+                          << (recorder ? recorder->records_written() : 0)
+                          << " recorder_failures=" << stats.recording_failures
                           << " ddp_datagrams=" << transmitted.datagrams
                           << " ddp_bytes=" << transmitted.bytes
                           << " ddp_failures=" << stats.ddp_publish_failures << '\n';
@@ -301,7 +345,12 @@ int main(int argc, char** argv) {
                               << options.engine_display << ':' << options.engine_port
                               << " source=SIMULATION edp_datagrams="
                               << engine_publisher->datagrams() << " edp_bytes="
-                              << engine_publisher->bytes() << '\n';
+                              << engine_publisher->bytes()
+                              << " edp_failures=" << edp_publish_failures;
+                    if (!edp_last_error.empty()) {
+                        std::cout << " last_error=\"" << edp_last_error << '"';
+                    }
+                    std::cout << '\n';
                 }
                 for (const auto& display : session.display_statistics()) {
                     std::cout << "event=blackbox_display_health destination="
@@ -322,7 +371,14 @@ int main(int argc, char** argv) {
             std::this_thread::sleep_until(next);
         }
 
-        recorder.close();
+        if (recorder) {
+            try {
+                recorder->close();
+            } catch (const std::exception& error) {
+                std::cerr << "event=blackbox_recorder_close_failed reason=\""
+                          << error.what() << "\"\n";
+            }
+        }
         const auto transmitted = session.publisher_metrics();
         const auto observer_stats = mavlink_observers
             ? mavlink_observers->statistics()

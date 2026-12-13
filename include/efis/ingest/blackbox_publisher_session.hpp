@@ -20,6 +20,7 @@ struct BlackboxPublisherStatistics final {
     std::uint64_t node_events_observed{};
     std::uint64_t source_events_observed{};
     std::uint64_t ddp_publish_failures{};
+    std::uint64_t recording_failures{};
 };
 
 struct BlackboxDisplayStatistics final {
@@ -54,6 +55,9 @@ public:
         return statistics_;
     }
     [[nodiscard]] DdpUdpPublisherMetrics publisher_metrics() const noexcept;
+    [[nodiscard]] const std::string& last_recording_error() const noexcept {
+        return last_recording_error_;
+    }
     [[nodiscard]] std::vector<BlackboxDisplayStatistics>
         display_statistics() const;
 
@@ -69,6 +73,7 @@ private:
     std::vector<DisplayPublisher> publishers_;
     recording::SegmentedRecorder* recorder_{};
     BlackboxPublisherStatistics statistics_{};
+    std::string last_recording_error_;
 };
 
 }  // namespace efis::ingest

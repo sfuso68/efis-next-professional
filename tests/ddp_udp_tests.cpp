@@ -271,6 +271,52 @@ int main() {
     record_stream.close();
     std::filesystem::remove_all(record_directory);
 
+    {
+        // Un supporto di registrazione guasto non deve fermare la distribuzione
+        // ai display: l'errore resta contenuto e osservabile.
+        efis::DdpUdpSourceConfig isolated_config{};
+        isolated_config.local = {"127.0.0.1", 0};
+        isolated_config.consumer = {50ms, 150ms, 47};
+        efis::DdpUdpFlightSource isolated_source{isolated_config};
+        const auto broken_directory = std::filesystem::temp_directory_path() /
+            ("efis-blackbox-broken-" + std::to_string(
+                std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::filesystem::remove_all(broken_directory);
+        efis::recording::SegmentedRecorder broken_recorder{broken_directory};
+        // La directory sparisce dopo l'apertura: il primo segmento non si crea.
+        std::filesystem::remove_all(broken_directory);
+        const efis::protocol::ddp::PublisherConfig isolated_identity{
+            efis::protocol::ddp::Profile::professional, 47, 0xB10DU, 1};
+        efis::ingest::BlackboxPublisherSession resilient{
+            efis::DdpUdpPublisherConfig{
+                {"127.0.0.1", isolated_source.local_endpoint().port}, isolated_identity},
+            {}, &broken_recorder};
+        resilient.consume_mavlink(healthy_air_data(1), now + 400ms);
+        resilient.consume_mavlink(vfr_hud(91.0, 2), now + 400ms);
+        bool publish_threw = false;
+        try {
+            resilient.publish(now + 400ms);
+            resilient.publish(now + 450ms);
+        } catch (...) {
+            publish_threw = true;
+        }
+        require(!publish_threw, "a recorder failure must not escape the publisher session");
+        require(resilient.statistics().recording_failures == 2 &&
+                    !resilient.last_recording_error().empty(),
+                "recorder failures must be counted and named");
+        require(resilient.publisher_metrics().datagrams == 2,
+                "displays must still receive every snapshot while recording fails");
+        efis::FlightSnapshot isolated_received{};
+        for (int attempt = 0; attempt < 100; ++attempt) {
+            isolated_received = isolated_source.poll(now + 450ms, 10s);
+            if (isolated_received.air_data.indicated_airspeed_kt.usable()) break;
+            std::this_thread::sleep_for(1ms);
+        }
+        require(isolated_received.air_data.indicated_airspeed_kt.usable(),
+                "flight data must reach the display despite the recorder failure");
+        std::filesystem::remove_all(broken_directory);
+    }
+
     std::cout << "DDP V2 UDP loopback tests passed\n";
     return EXIT_SUCCESS;
 }

@@ -60,12 +60,8 @@ void BlackboxPublisherSession::publish(MonoTime now) {
     const auto& source_events = pipeline_.source_events();
     statistics_.node_events_observed += node_events.size();
     statistics_.source_events_observed += source_events.size();
-    if (recorder_ != nullptr) {
-        for (const auto& event : node_events) recorder_->append(event);
-        for (const auto& event : source_events) recorder_->append(event);
-        recorder_->append(pipeline_.state());
-        ++statistics_.snapshots_recorded;
-    }
+    // I display hanno la precedenza: un guasto del supporto di registrazione
+    // (disco pieno, SD in errore) non deve mai interrompere la distribuzione.
     for (auto& display : publishers_) {
         try {
             display.publisher->publish(pipeline_.state(), now);
@@ -74,6 +70,18 @@ void BlackboxPublisherSession::publish(MonoTime now) {
             ++display.failures;
             ++statistics_.ddp_publish_failures;
             display.last_error = error.what();
+        }
+    }
+    if (recorder_ != nullptr) {
+        try {
+            for (const auto& event : node_events) recorder_->append(event);
+            for (const auto& event : source_events) recorder_->append(event);
+            recorder_->append(pipeline_.state());
+            ++statistics_.snapshots_recorded;
+            last_recording_error_.clear();
+        } catch (const std::exception& error) {
+            ++statistics_.recording_failures;
+            last_recording_error_ = error.what();
         }
     }
     ++statistics_.snapshots_published;
