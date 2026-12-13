@@ -386,14 +386,16 @@ DecodeError Consumer::consume(std::span<const std::uint8_t> d, MonoTime now) {
         return state.node == e.source_node &&
                state.instance == e.publisher_instance;
       });
-  if (exact != sequences_.end()) {
-    if (!exact->current || e.sequence < exact->sequence) {
-      ++metrics_.reversed;
-      last_rejection_ = DecodeError::reversed_sequence;
-      last_rejected_at_ = now;
-      has_rejection_ = true;
-      return DecodeError::reversed_sequence;
-    }
+  const auto reject_reversed = [&] {
+    ++metrics_.reversed;
+    last_rejection_ = DecodeError::reversed_sequence;
+    last_rejected_at_ = now;
+    has_rejection_ = true;
+    return DecodeError::reversed_sequence;
+  };
+  if (exact != sequences_.end() && exact->current) {
+    if (e.sequence < exact->sequence)
+      return reject_reversed();
     if (e.sequence == exact->sequence) {
       ++metrics_.duplicates;
       last_rejection_ = DecodeError::duplicate_sequence;
@@ -404,17 +406,41 @@ DecodeError Consumer::consume(std::span<const std::uint8_t> d, MonoTime now) {
     if (e.sequence > exact->sequence + 1)
       metrics_.sequence_gaps += e.sequence - exact->sequence - 1;
     exact->sequence = e.sequence;
+    for (auto &state : sequences_)
+      if (state.node == e.source_node && !state.current)
+        state.reinstate_votes = 0;
+  } else if (exact != sequences_.end()) {
+    if (e.sequence <= exact->sequence)
+      return reject_reversed();
+    exact->sequence = e.sequence;
+    if (++exact->reinstate_votes < kReinstateAfter)
+      return reject_reversed();
+    for (auto &state : sequences_)
+      if (state.node == e.source_node)
+        state.current = false;
+    exact->current = true;
+    exact->reinstate_votes = 0;
+    ++metrics_.publisher_restarts;
   } else {
-    const auto current = std::find_if(
-        sequences_.begin(), sequences_.end(), [&](const SequenceState &state) {
-          return state.node == e.source_node && state.current;
-        });
-    if (current != sequences_.end()) {
-      current->current = false;
+    bool had_current = false;
+    for (auto &state : sequences_)
+      if (state.node == e.source_node) {
+        had_current = had_current || state.current;
+        state.current = false;
+        state.reinstate_votes = 0;
+      }
+    if (had_current)
       ++metrics_.publisher_restarts;
-    }
     sequences_.push_back(
-        {e.source_node, e.publisher_instance, e.sequence, true});
+        {e.source_node, e.publisher_instance, e.sequence, true, 0});
+    while (sequences_.size() > kMaxTrackedInstances) {
+      const auto oldest_retired =
+          std::find_if(sequences_.begin(), sequences_.end(),
+                       [](const SequenceState &state) { return !state.current; });
+      if (oldest_retired == sequences_.end())
+        break;
+      sequences_.erase(oldest_retired);
+    }
   }
   latest_ = std::move(x.message.snapshot);
   last_ = e;

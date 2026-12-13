@@ -125,6 +125,64 @@ int main() {
                 efis::protocol::ddp::DecodeError::reversed_sequence,
             "packets from a retired publisher instance must not become current again");
 
+    {
+        // Un solo datagramma estraneo con istanza nuova non deve escludere per sempre
+        // il publisher legittimo che continua a trasmettere.
+        using efis::protocol::ddp::DecodeError;
+        using efis::protocol::ddp::SequenceGate;
+        SequenceGate recovery;
+        auto legit = decoded.message.envelope;
+        legit.sequence = 100;
+        require(recovery.accept(legit) == DecodeError::none, "legit instance must start");
+        auto intruder = legit;
+        intruder.publisher_instance = legit.publisher_instance + 0x1000U;
+        intruder.sequence = 1;
+        require(recovery.accept(intruder) == DecodeError::none,
+                "a new instance is still accepted as a reboot");
+        for (std::uint32_t i = 1; i < SequenceGate::kReinstateAfter; ++i) {
+            legit.sequence++;
+            require(recovery.accept(legit) == DecodeError::reversed_sequence,
+                    "a retired instance must stay rejected during probation");
+        }
+        legit.sequence++;
+        require(recovery.accept(legit) == DecodeError::none,
+                "a retired instance with consecutive fresh packets must be reinstated");
+        legit.sequence++;
+        require(recovery.accept(legit) == DecodeError::none,
+                "the reinstated instance must keep flowing");
+        intruder.sequence++;
+        require(recovery.accept(intruder) == DecodeError::reversed_sequence,
+                "the displaced instance must now be on probation");
+
+        // Pacchetti ritardati del processo precedente, intercalati a una nuova istanza
+        // viva, non devono mai accumulare voti sufficienti.
+        SequenceGate interleaved;
+        auto old_instance = decoded.message.envelope;
+        old_instance.sequence = 10;
+        require(interleaved.accept(old_instance) == DecodeError::none, "old instance starts");
+        auto rebooted = old_instance;
+        rebooted.publisher_instance++;
+        rebooted.sequence = 1;
+        require(interleaved.accept(rebooted) == DecodeError::none, "reboot is accepted");
+        for (std::uint32_t i = 0; i < 3U * SequenceGate::kReinstateAfter; ++i) {
+            old_instance.sequence++;
+            require(interleaved.accept(old_instance) == DecodeError::reversed_sequence,
+                    "a stale instance must not return while the current one is alive");
+            rebooted.sequence++;
+            require(interleaved.accept(rebooted) == DecodeError::none,
+                    "the live instance must be unaffected");
+        }
+
+        // Lo stato tracciato resta limitato anche sotto un flusso di istanze nuove.
+        SequenceGate bounded;
+        auto churn = decoded.message.envelope;
+        for (std::uint64_t i = 0; i < 1000U; ++i) {
+            churn.publisher_instance = 0x5000U + i;
+            churn.sequence = 1;
+            require(bounded.accept(churn) == DecodeError::none, "each new instance is current");
+        }
+    }
+
     using efis::protocol::ddp::ConsumerPolicy;
     using efis::protocol::ddp::LinkState;
     using efis::protocol::ddp::PublisherConfig;

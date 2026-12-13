@@ -307,26 +307,47 @@ DecodeError SequenceGate::accept(const Envelope& envelope) noexcept {
         return state.node == envelope.source_node &&
                state.instance == envelope.publisher_instance;
     });
-    if (exact != states_.end()) {
-        if (!exact->current) return DecodeError::reversed_sequence;
+    if (exact != states_.end() && exact->current) {
         if (envelope.sequence == exact->sequence) return DecodeError::duplicate_sequence;
         if (envelope.sequence < exact->sequence) return DecodeError::reversed_sequence;
         exact->sequence = envelope.sequence;
+        // L'istanza corrente e' viva: ogni candidato al ripristino riparte da zero.
+        for (auto& state : states_) {
+            if (state.node == envelope.source_node && !state.current) state.reinstate_votes = 0;
+        }
+        return DecodeError::none;
+    }
+    if (exact != states_.end()) {
+        if (envelope.sequence <= exact->sequence) return DecodeError::reversed_sequence;
+        exact->sequence = envelope.sequence;
+        if (++exact->reinstate_votes < kReinstateAfter) return DecodeError::reversed_sequence;
+        for (auto& state : states_) {
+            if (state.node == envelope.source_node) state.current = false;
+        }
+        exact->current = true;
+        exact->reinstate_votes = 0;
         return DecodeError::none;
     }
 
-    const auto current = std::find_if(states_.begin(), states_.end(), [&](const State& state) {
-        return state.node == envelope.source_node && state.current;
-    });
-    if (current == states_.end()) {
-        states_.push_back(State{envelope.source_node, envelope.publisher_instance,
-                                envelope.sequence, true});
-        return DecodeError::none;
+    for (auto& state : states_) {
+        if (state.node == envelope.source_node) {
+            state.current = false;
+            state.reinstate_votes = 0;
+        }
     }
-    current->current = false;
     states_.push_back(State{envelope.source_node, envelope.publisher_instance,
-                            envelope.sequence, true});
+                            envelope.sequence, true, 0});
+    prune();
     return DecodeError::none;
+}
+
+void SequenceGate::prune() noexcept {
+    while (states_.size() > kMaxTrackedInstances) {
+        const auto oldest_retired = std::find_if(states_.begin(), states_.end(),
+                                                 [](const State& state) { return !state.current; });
+        if (oldest_retired == states_.end()) return;
+        states_.erase(oldest_retired);
+    }
 }
 
 void SequenceGate::reset() noexcept { states_.clear(); }

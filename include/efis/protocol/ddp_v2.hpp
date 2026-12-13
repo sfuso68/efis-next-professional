@@ -80,8 +80,18 @@ struct DecodeResult final {
 
 // Gate per publisher. Le sequenze sono confrontate per nodo, non globalmente:
 // due blackbox legittime possono avere lo stesso numero senza duplicarsi.
+//
+// Un'istanza ritirata non e' bloccata per sempre: torna corrente soltanto dopo
+// kReinstateAfter datagrammi consecutivi in ordine crescente, senza che nel
+// frattempo l'istanza corrente abbia trasmesso. Un singolo pacchetto ritardato
+// del processo precedente resta quindi scartato, mentre un singolo datagramma
+// estraneo con istanza nuova non puo' piu' escludere in modo permanente il
+// publisher legittimo ancora attivo.
 class SequenceGate final {
 public:
+    static constexpr std::uint32_t kReinstateAfter = 5;
+    static constexpr std::size_t kMaxTrackedInstances = 8;
+
     [[nodiscard]] DecodeError accept(const Envelope& envelope) noexcept;
     void reset() noexcept;
 
@@ -91,7 +101,9 @@ private:
         std::uint64_t instance{};
         std::uint64_t sequence{};
         bool current{};
+        std::uint32_t reinstate_votes{};
     };
+    void prune() noexcept;
     std::vector<State> states_;
 };
 

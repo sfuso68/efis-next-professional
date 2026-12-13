@@ -157,6 +157,30 @@ int main() {
   check(consumer.consume(gap, now + 50ms) ==
             efis::protocol::edp::DecodeError::reversed_sequence,
         "datagram from retired publisher instance rejected");
+  {
+    // Un datagramma estraneo con istanza nuova non deve escludere per sempre il
+    // publisher motore legittimo che continua a trasmettere.
+    efis::protocol::edp::Consumer gated{{250ms, 1000ms, 47}};
+    efis::protocol::edp::Publisher legit{{47, 7001, 100}};
+    check(gated.consume(legit.publish(snapshot, now), now) ==
+              efis::protocol::edp::DecodeError::none,
+          "legit engine publisher starts");
+    efis::protocol::edp::Publisher intruder{{47, 7002, 1}};
+    check(gated.consume(intruder.publish(snapshot, now), now) ==
+              efis::protocol::edp::DecodeError::none,
+          "a new instance is still accepted as a restart");
+    constexpr std::uint32_t votes = 5;
+    for (std::uint32_t i = 1; i < votes; ++i)
+      check(gated.consume(legit.publish(snapshot, now), now) ==
+                efis::protocol::edp::DecodeError::reversed_sequence,
+            "retired engine instance stays rejected during probation");
+    check(gated.consume(legit.publish(snapshot, now), now) ==
+              efis::protocol::edp::DecodeError::none,
+          "retired engine instance reinstated after consecutive packets");
+    check(gated.consume(intruder.publish(snapshot, now), now) ==
+              efis::protocol::edp::DecodeError::reversed_sequence,
+          "displaced instance is now on probation");
+  }
   efis::EdpUdpSourceConfig source_config;
   source_config.local = {"127.0.0.1", 0};
   source_config.consumer = {50ms, 150ms, 47};

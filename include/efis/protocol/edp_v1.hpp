@@ -166,11 +166,16 @@ public:
   }
 
 private:
+  // Vedi ddp::SequenceGate: un'istanza ritirata torna corrente solo dopo
+  // kReinstateAfter datagrammi consecutivi senza traffico dall'istanza corrente.
+  static constexpr std::uint32_t kReinstateAfter = 5;
+  static constexpr std::size_t kMaxTrackedInstances = 8;
   struct SequenceState final {
     std::uint32_t node{};
     std::uint64_t instance{};
     std::uint64_t sequence{};
     bool current{};
+    std::uint32_t reinstate_votes{};
   };
   ConsumerPolicy policy_;
   ConsumerMetrics metrics_{};
